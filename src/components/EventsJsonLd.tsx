@@ -18,6 +18,14 @@ function firstEuroPrice(text: string): number | undefined {
     return v ? Number(v.replace(',', '.')) : undefined;
 }
 
+/** Durée en heures lue dans un texte ("3h", "2 h 30", "4 heures") ; 3 h par défaut. */
+function durationHours(text: string): number {
+    const m = text.match(/(\d+(?:[.,]\d+)?)\s*(?:h|heures?|hours?|uur)\s*(\d{1,2})?/i);
+    if (!m) return 3;
+    const h = Number(m[1].replace(',', '.')) + (m[2] ? Number(m[2]) / 60 : 0);
+    return h > 0 && h <= 24 ? h : 3;
+}
+
 /**
  * Données structurées schema.org/Event pour les événements datés à venir
  * (brunchs…) : éligibles aux résultats « Événements » de Google.
@@ -32,15 +40,23 @@ export default function EventsJsonLd({ events, locale }: { events: EventRow[]; l
         const description = cleanText(pick(e, 'description', locale)).replace(/\n+/g, ' ');
         const price = firstEuroPrice(description);
         const bookingUrl = pick(e, 'bookingUrl', locale);
+        const name = pick(e, 'title', locale);
+        const start = e.date!;
+        const end = new Date(start.getTime() + durationHours(cleanText(pick(e, 'duration', locale))) * 3_600_000);
+        const created = e.createdAt instanceof Date ? e.createdAt : null;
+        const validFrom = (created && created < start ? created : new Date(start.getTime() - 30 * 86_400_000)).toISOString();
+        const image = absoluteUrl(e.imageUrl || HOTEL.image);
+        const hotelOrg = { '@type': 'Organization', name: HOTEL.name, url: SITE_URL };
         return {
             '@context': 'https://schema.org',
             '@type': 'Event',
-            name: pick(e, 'title', locale),
-            description: description.slice(0, 500),
-            startDate: e.date!.toISOString(),
+            name,
+            description: (description || `${name} — ${HOTEL.name}`).slice(0, 500),
+            startDate: start.toISOString(),
+            endDate: end.toISOString(),
             eventStatus: 'https://schema.org/EventScheduled',
             eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
-            image: absoluteUrl(e.imageUrl),
+            image: [image],
             url: pageUrl,
             location: {
                 '@type': 'Place',
@@ -48,7 +64,8 @@ export default function EventsJsonLd({ events, locale }: { events: EventRow[]; l
                 address: { '@type': 'PostalAddress', ...HOTEL.address },
                 geo: { '@type': 'GeoCoordinates', ...HOTEL.geo },
             },
-            organizer: { '@type': 'Organization', name: HOTEL.name, url: SITE_URL },
+            organizer: hotelOrg,
+            performer: hotelOrg,
             ...(price
                 ? {
                     offers: {
@@ -57,6 +74,7 @@ export default function EventsJsonLd({ events, locale }: { events: EventRow[]; l
                         priceCurrency: 'EUR',
                         url: bookingUrl || pageUrl,
                         availability: 'https://schema.org/InStock',
+                        validFrom,
                     },
                 }
                 : {}),
